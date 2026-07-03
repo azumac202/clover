@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Clover Finder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Noto+Sans+JP:wght@300;400;500;600&display=swap" rel="stylesheet" />
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js"></script>
+<script src="config.js"></script>
+<style>
+  :root{
+    --bg:#f4f4f2;
+    --surface:#ffffff;
+    --ink:#111111;
+    --ink-soft:#6b6b6b;
+    --line:#e4e4e1;
+    --line-strong:#d2d2ce;
+    --shadow:0 1px 2px rgba(0,0,0,.04),0 12px 40px rgba(0,0,0,.06);
+    --radius:22px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    color:var(--ink);
+    font-family:"Inter","Noto Sans JP",system-ui,sans-serif;
+    min-height:100dvh;
+    display:flex;
+    justify-content:center;
+    padding:24px 18px calc(24px + env(safe-area-inset-bottom));
+    -webkit-font-smoothing:antialiased;
+  }
+  .app{width:100%;max-width:460px;display:flex;flex-direction:column;gap:22px;}
+
+  header{display:flex;flex-direction:column;gap:6px;padding:8px 4px 0;}
+  .kicker{font-size:11px;letter-spacing:.28em;text-transform:uppercase;color:var(--ink-soft);font-weight:500;}
+  h1{font-size:26px;font-weight:600;letter-spacing:-.02em;margin:0;line-height:1.15;}
+  .sub{font-size:13.5px;color:var(--ink-soft);line-height:1.6;font-weight:300;}
+
+  .card{
+    background:var(--surface);
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    box-shadow:var(--shadow);
+    overflow:hidden;
+  }
+
+  .stage{position:relative;aspect-ratio:1/1;background:var(--bg);display:flex;align-items:center;justify-content:center;overflow:hidden;}
+  .stage img{width:100%;height:100%;object-fit:cover;display:none;}
+  .stage.has-image img{display:block;}
+  .placeholder{
+    display:flex;flex-direction:column;align-items:center;gap:14px;color:var(--line-strong);
+    transition:opacity .3s ease;
+  }
+  .stage.has-image .placeholder{display:none;}
+  .placeholder svg{width:46px;height:46px;stroke:var(--line-strong);}
+  .placeholder span{font-size:12.5px;letter-spacing:.04em;color:var(--ink-soft);font-weight:300;}
+
+  /* scan overlay while inferring */
+  .scan{position:absolute;inset:0;display:none;pointer-events:none;background:rgba(255,255,255,.55);backdrop-filter:blur(2px);}
+  .stage.loading .scan{display:block;}
+  .scan .bar{position:absolute;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,var(--ink),transparent);top:0;animation:scan 1.15s ease-in-out infinite;}
+  @keyframes scan{0%{top:6%}50%{top:94%}100%{top:6%}}
+
+  .result{
+    padding:0;max-height:0;opacity:0;overflow:hidden;
+    transition:max-height .45s ease,opacity .35s ease,padding .45s ease;
+    border-top:1px solid var(--line);
+  }
+  .result.show{max-height:260px;opacity:1;padding:22px 22px 24px;}
+  .verdict{display:flex;align-items:baseline;gap:10px;}
+  .verdict .mark{font-size:30px;font-weight:600;letter-spacing:-.01em;line-height:1;}
+  .verdict .tag{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--ink-soft);font-weight:500;}
+  .conf-wrap{margin-top:18px;}
+  .conf-row{display:flex;justify-content:space-between;font-size:12px;color:var(--ink-soft);margin-bottom:7px;font-weight:400;}
+  .conf-track{height:5px;border-radius:99px;background:var(--line);overflow:hidden;}
+  .conf-fill{height:100%;width:0;background:var(--ink);border-radius:99px;transition:width .6s cubic-bezier(.2,.7,.2,1);}
+
+  .actions{display:flex;gap:12px;}
+  .btn{
+    flex:1;border:none;border-radius:16px;padding:16px 14px;font-size:14.5px;font-weight:500;
+    font-family:inherit;letter-spacing:.01em;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;
+    transition:transform .12s ease,background .2s ease,opacity .2s ease;
+  }
+  .btn:active{transform:scale(.98);}
+  .btn svg{width:18px;height:18px;}
+  .btn-primary{background:var(--ink);color:#fff;}
+  .btn-primary:disabled{opacity:.4;cursor:default;}
+  .btn-ghost{background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);}
+
+  .status{text-align:center;font-size:12px;color:var(--ink-soft);min-height:16px;letter-spacing:.02em;font-weight:300;}
+  .status.err{color:#b00020;}
+
+  footer{text-align:center;font-size:11px;color:var(--line-strong);letter-spacing:.05em;font-weight:300;padding-top:2px;}
+
+  input[type=file]{display:none;}
+</style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="kicker">Four-Leaf Clover</div>
+      <h1>クローバーをみつけよう</h1>
+      <div class="sub">写真を撮るか選ぶだけ。四つ葉のクローバーが写っているかを、その場で判定します。</div>
+    </header>
+
+    <div class="card">
+      <div class="stage" id="stage">
+        <img id="preview" alt="preview" />
+        <div class="placeholder">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7Z"/><path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/></svg>
+          <span>写真を選んでください</span>
+        </div>
+        <div class="scan"><div class="bar"></div></div>
+      </div>
+
+      <div class="result" id="result">
+        <div class="verdict">
+          <span class="mark" id="mark">—</span>
+          <span class="tag" id="tag"></span>
+        </div>
+        <div class="conf-wrap">
+          <div class="conf-row"><span>確からしさ</span><span id="confPct">0%</span></div>
+          <div class="conf-track"><div class="conf-fill" id="confFill"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="btn btn-primary" id="cameraBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.2"/></svg>
+        写真を撮る
+      </button>
+      <button class="btn btn-ghost" id="galleryBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="8.5" cy="9" r="1.3"/></svg>
+        選ぶ
+      </button>
+    </div>
+
+    <div class="status" id="status">モデルを読み込んでいます…</div>
+    <footer>すべての処理はこの端末内で行われます</footer>
+  </div>
+
+  <input type="file" id="cameraInput" accept="image/*" capture="environment" />
+  <input type="file" id="galleryInput" accept="image/*" />
+
+<script>
+/* 設定は config.js にまとめてあります。モデルを変えるときは config.js だけ編集。 */
+const CONFIG = Object.assign({
+  modelPath: "model.onnx", inputName: null, inputSize: 128,
+  mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225],
+  positiveIndex: 1, labels: { positive: "四つ葉あり", negative: "四つ葉なし" }
+}, window.APP_CONFIG || {});
+
+const $ = (id) => document.getElementById(id);
+const stage = $("stage"), preview = $("preview"), result = $("result");
+const statusEl = $("status"), cameraBtn = $("cameraBtn");
+
+let session = null;
+
+async function initModel(){
+  try{
+    ort.env.wasm.numThreads = 1;
+    session = await ort.InferenceSession.create(CONFIG.modelPath, {
+      executionProviders: ["wasm"]
+    });
+    statusEl.textContent = "準備完了。写真を選んでください。";
+    statusEl.classList.remove("err");
+  }catch(e){
+    console.error(e);
+    setError("モデルの読み込みに失敗しました。model.onnx が同じ場所にあるか確認してください。");
+  }
+}
+
+function setError(msg){ statusEl.textContent = msg; statusEl.classList.add("err"); }
+
+function loadFile(file){
+  if(!file) return;
+  const url = URL.createObjectURL(file);
+  preview.onload = () => { URL.revokeObjectURL(url); runInference(); };
+  preview.src = url;
+  stage.classList.add("has-image");
+  result.classList.remove("show");
+}
+
+$("cameraInput").addEventListener("change", e => loadFile(e.target.files[0]));
+$("galleryInput").addEventListener("change", e => loadFile(e.target.files[0]));
+cameraBtn.addEventListener("click", () => $("cameraInput").click());
+$("galleryBtn").addEventListener("click", () => $("galleryInput").click());
+
+/* 前処理: 128x128 にリサイズ → ImageNet 正規化 → NCHW Float32 */
+function preprocess(img){
+  const s = CONFIG.inputSize;
+  const c = document.createElement("canvas");
+  c.width = s; c.height = s;
+  const ctx = c.getContext("2d");
+  // 中央を正方形にクロップしてからリサイズ（アスペクト比のゆがみを防ぐ）
+  const side = Math.min(img.naturalWidth, img.naturalHeight);
+  const sx = (img.naturalWidth - side) / 2;
+  const sy = (img.naturalHeight - side) / 2;
+  ctx.drawImage(img, sx, sy, side, side, 0, 0, s, s);
+  const { data } = ctx.getImageData(0, 0, s, s);
+
+  const arr = new Float32Array(3 * s * s);
+  const plane = s * s;
+  for(let i = 0; i < plane; i++){
+    const r = data[i*4]   / 255;
+    const g = data[i*4+1] / 255;
+    const b = data[i*4+2] / 255;
+    arr[i]           = (r - CONFIG.mean[0]) / CONFIG.std[0];
+    arr[i + plane]   = (g - CONFIG.mean[1]) / CONFIG.std[1];
+    arr[i + 2*plane] = (b - CONFIG.mean[2]) / CONFIG.std[2];
+  }
+  return new ort.Tensor("float32", arr, [1, 3, s, s]);
+}
+
+function softmax(a){
+  const m = Math.max(...a);
+  const ex = a.map(v => Math.exp(v - m));
+  const sum = ex.reduce((p, v) => p + v, 0);
+  return ex.map(v => v / sum);
+}
+
+async function runInference(){
+  if(!session){ setError("モデルがまだ読み込まれていません。"); return; }
+  stage.classList.add("loading");
+  statusEl.textContent = "判定中…";
+  statusEl.classList.remove("err");
+  await new Promise(r => setTimeout(r, 30)); // UI描画を待つ
+
+  try{
+    const input = preprocess(preview);
+    const inputName = CONFIG.inputName || session.inputNames[0];
+    const feeds = { [inputName]: input };
+    const out = await session.run(feeds);
+    const logits = Array.from(out[session.outputNames[0]].data);
+
+    let probs;
+    if(logits.length === 1){
+      // 出力が1つ（sigmoid想定）の場合のフォールバック
+      const p = 1 / (1 + Math.exp(-logits[0]));
+      probs = [1 - p, p];
+    }else{
+      probs = softmax(logits.slice(0, 2));
+    }
+
+    const pPos = probs[CONFIG.positiveIndex];
+    const isPositive = pPos >= 0.5;
+    const conf = isPositive ? pPos : (1 - pPos);
+    showResult(isPositive, conf);
+    statusEl.textContent = "もう一枚試せます。";
+  }catch(e){
+    console.error(e);
+    setError("判定中にエラーが発生しました。");
+  }finally{
+    stage.classList.remove("loading");
+  }
+}
+
+function showResult(isPositive, conf){
+  $("mark").textContent = isPositive ? CONFIG.labels.positive : CONFIG.labels.negative;
+  $("tag").textContent  = isPositive ? "FOUND" : "NOT FOUND";
+  const pct = Math.round(conf * 100);
+  $("confPct").textContent = pct + "%";
+  result.classList.add("show");
+  requestAnimationFrame(() => { $("confFill").style.width = pct + "%"; });
+}
+
+initModel();
+</script>
+</body>
+</html>
