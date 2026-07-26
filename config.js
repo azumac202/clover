@@ -3,10 +3,14 @@
    （index.html 本体には触れなくてOK）
    ========================================================================== */
 window.APP_CONFIG = {
-  // ONNXモデルのファイル名（index.html と同じフォルダに置く）
-  modelPath: "model.onnx",
+  // 選択できるONNXモデルの一覧（index.html と同じフォルダに置く）
+  // 先頭が既定（デフォルト）で読み込まれるモデルになる
+  models: [
+    { id: "efficientnet_b0", label: "EfficientNet-B0（軽量・デフォルト）", path: "model_efficientnet_b0.onnx" },
+    { id: "resnet18",        label: "ResNet18（高精度・やや重い）",         path: "model_resnet18.onnx" },
+  ],
 
-  // 入力サイズ（正方形・ピクセル）。学習時に合わせる。
+  // 入力サイズ（正方形・ピクセル）。学習時に合わせる。両モデル共通。
   inputSize: 128,
 
   // 前処理の正規化。ImageNet標準。学習時と同じ値にする。

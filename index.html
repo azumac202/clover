@@ -93,6 +93,11 @@
   .status{text-align:center;font-size:12px;color:var(--ink-soft);min-height:16px;letter-spacing:.02em;font-weight:300;}
   .status.err{color:#b00020;}
 
+  .modelSwitch{display:flex;gap:6px;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);}
+  .modelSwitch button{flex:1;border:none;background:transparent;padding:10px 8px;border-radius:10px;font-size:12.5px;font-family:inherit;font-weight:500;color:var(--ink-soft);cursor:pointer;transition:background .2s ease,color .2s ease,opacity .2s ease;}
+  .modelSwitch button.active{background:var(--ink);color:#fff;}
+  .modelSwitch button:disabled{opacity:.5;cursor:default;}
+
   footer{text-align:center;font-size:11px;color:var(--line-strong);letter-spacing:.05em;font-weight:300;padding-top:2px;}
 
   input[type=file]{display:none;}
@@ -105,6 +110,8 @@
       <h1>クローバーをみつけよう</h1>
       <div class="sub">写真を撮るか選ぶだけ。四つ葉のクローバーが写っているかを、その場で判定します。</div>
     </header>
+
+    <div class="modelSwitch" id="modelSwitch"></div>
 
     <div class="card">
       <div class="stage" id="stage">
@@ -149,28 +156,62 @@
 <script>
 /* 設定は config.js にまとめてあります。モデルを変えるときは config.js だけ編集。 */
 const CONFIG = Object.assign({
-  modelPath: "model.onnx", inputName: null, inputSize: 128,
+  models: [{ id: "default", label: "モデル", path: "model.onnx" }],
+  inputName: null, inputSize: 128,
   mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225],
   positiveIndex: 1, labels: { positive: "四つ葉あり", negative: "四つ葉なし" }
 }, window.APP_CONFIG || {});
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage"), preview = $("preview"), result = $("result");
-const statusEl = $("status"), cameraBtn = $("cameraBtn");
+const statusEl = $("status"), cameraBtn = $("cameraBtn"), modelSwitch = $("modelSwitch");
 
 let session = null;
+let currentModelId = (CONFIG.models[0] || {}).id || null;
+let loadingModel = false;
 
-async function initModel(){
+function renderModelSwitch(){
+  modelSwitch.innerHTML = "";
+  CONFIG.models.forEach(m => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = m.label.split("（")[0];
+    btn.title = m.label;
+    btn.disabled = loadingModel;
+    btn.className = m.id === currentModelId ? "active" : "";
+    btn.addEventListener("click", () => switchModel(m.id));
+    modelSwitch.appendChild(btn);
+  });
+}
+
+function switchModel(id){
+  if(loadingModel || id === currentModelId) return;
+  initModel(id);
+}
+
+async function initModel(modelId){
+  const m = CONFIG.models.find(x => x.id === modelId) || CONFIG.models[0];
+  loadingModel = true;
+  renderModelSwitch();
+  statusEl.textContent = `モデルを読み込んでいます…（${m.label}）`;
+  statusEl.classList.remove("err");
   try{
     ort.env.wasm.numThreads = 1;
-    session = await ort.InferenceSession.create(CONFIG.modelPath, {
+    const newSession = await ort.InferenceSession.create(m.path, {
       executionProviders: ["wasm"]
     });
+    session = newSession;
+    currentModelId = m.id;
+    loadingModel = false;
+    renderModelSwitch();
     statusEl.textContent = "準備完了。写真を選んでください。";
-    statusEl.classList.remove("err");
+    // 画像を読み込み済みなら、切り替えたモデルで判定し直す
+    if(stage.classList.contains("has-image")) runInference();
   }catch(e){
     console.error(e);
-    setError("モデルの読み込みに失敗しました。model.onnx が同じ場所にあるか確認してください。");
+    loadingModel = false;
+    renderModelSwitch();
+    setError(`モデルの読み込みに失敗しました（${m.path}が同じ場所にあるか確認してください）。`);
   }
 }
 
@@ -268,7 +309,8 @@ function showResult(isPositive, conf){
   requestAnimationFrame(() => { $("confFill").style.width = pct + "%"; });
 }
 
-initModel();
+renderModelSwitch();
+initModel(currentModelId);
 </script>
 </body>
 </html>
